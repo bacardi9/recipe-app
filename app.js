@@ -4,8 +4,16 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const API = 'https://www.themealdb.com/api/json/v1/1';
 const PEXELS_KEY = 'PASTE_YOUR_KEY_HERE'; // free from pexels.com/api — leave as-is to skip previews
-const VIDEO_MODE = 'external'; // 'embed' = in-app player (ad-free only when installed from Brave)
+const VIDEO_MODE = 'embed'; // Plays right inside the app!
 const PURGE_MS = 24 * 60 * 60 * 1000;
+
+// We use Piped (a free, open-source proxy) to search YouTube without needing an API key
+// and to bypass YouTube's "don't load me in an app" block.
+const PIPED_INSTANCES = [
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+  'https://pipedapi.in.projectsegfau.lt'
+];
 
 const DB = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
@@ -57,7 +65,7 @@ function loadPreview(m) {
 }
 
 /* ── Discover ── */
-const CHIPS = ['Chicken', 'Pasta', 'Vegetarian', 'Seafood', 'Beef', 'Dessert', 'Breakfast', 'Vegan'];
+const CHIPS = ['Chicken', 'Pasta', 'Vegetarian', 'Seafood', 'Beef', 'Dessert', 'Breakfast', 'Vegan', 'Doro Wot', 'Misir Wot'];
 function renderChips() { $('#chips').innerHTML = CHIPS.map(c => `<button class="chip">${c}</button>`).join(''); }
 function skeletons() {
   const phClass = mode === 'videos' ? 'card video skel' : 'card skel';
@@ -87,9 +95,49 @@ async function runSearch(q) {
   renderResults(await searchMeals(q), q);
 }
 
-// Zero-key YouTube search: opens a real YouTube search inside the app (Brave blocks ads!)
-function runVideoSearch(q) {
-  window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(q + ' recipe')}`, '_blank', 'noopener');
+// Zero-key YouTube search that stays INSIDE your app
+async function runVideoSearch(q) {
+  skeletons();
+  let data = null;
+  
+  // Try the proxy instances until one works (this guarantees no API key is needed)
+  for (const instance of PIPED_INSTANCES) {
+    try {
+      const r = await fetch(`${instance}/search?q=${encodeURIComponent(q)}&filter=videos`);
+      if (r.ok) {
+        data = await r.json();
+        break;
+      }
+    } catch (e) { /* try next instance */ }
+  }
+
+  if (!data || !data.items) {
+    $('#results').innerHTML = '';
+    $('#searchEmpty').hidden = false;
+    $('#searchEmpty').querySelector('h3').textContent = 'Proxy blocked';
+    $('#searchEmpty').querySelector('p').textContent = 'The free video proxies are temporarily rate-limited. Try again in a few minutes, or switch to Recipes.';
+    return;
+  }
+
+  // Filter only actual videos and map them to our card format
+  const videos = data.items.filter(i => i.type === 'stream').slice(0, 12);
+  renderVideos(videos, q);
+}
+
+function decodeHTML(s) { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
+
+function renderVideos(items, q) {
+  $('#results').innerHTML = items.map(v => {
+    // Extract video ID from the proxy URL format (/watch?v=ID)
+    const vidId = v.url.split('v=')[1];
+    return `<article class="card video" data-vid="${vidId}">
+      <img loading="lazy" src="${v.thumbnail}" alt="">
+      <span class="playbadge"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></span>
+      <div class="info"><h3>${esc(decodeHTML(v.title))}</h3><div class="sub">${esc(decodeHTML(v.uploaderName))}</div></div>
+    </article>`;
+  }).join('');
+  $('#searchEmpty').hidden = items.length > 0;
+  if (!items.length) $('#searchEmpty').querySelector('p').textContent = `No videos matched “${q}”.`;
 }
 
 function setMode(m) {
@@ -100,8 +148,8 @@ function setMode(m) {
   $('#searchEmpty').hidden = false;
   
   if (m === 'videos') {
-    $('#searchEmpty').querySelector('h3').textContent = 'YouTube Video Search';
-    $('#searchEmpty').querySelector('p').textContent = 'Type a dish and hit search to see every video on YouTube (ad-free in Brave!).';
+    $('#searchEmpty').querySelector('h3').textContent = 'Watch Inside the App';
+    $('#searchEmpty').querySelector('p').textContent = 'Search any dish (like Doro Wot) to see videos playing right here, ad-free.';
   } else {
     $('#searchEmpty').querySelector('h3').textContent = 'What are we cooking?';
     $('#searchEmpty').querySelector('p').textContent = 'Search any dish or ingredient, or tap a category above.';
@@ -128,7 +176,7 @@ function toggleSave(meal) {
   $$('.card .bmk').forEach(b => b.classList.toggle('on', saved.some(s => s.id === b.closest('.card').dataset.id)));
 }
 
-/* ── Recipe sheet ── */
+/* ── Recipe / Video sheet ── */
 function ingredientsOf(m) {
   const out = [];
   for (let i = 1; i <= 20; i++) {
@@ -137,12 +185,46 @@ function ingredientsOf(m) {
   }
   return out;
 }
+
+// Opens a YouTube video INSIDE the app sheet
+function openVideoDetail(vidId) {
+  const sheet = $('#sheet');
+  sheet.classList.add('open'); sheet.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  
+  // Hide recipe-specific elements
+  $('#dPlay').hidden = true;
+  $('.cta-wrap').style.display = 'none';
+  $('#dIng').innerHTML = '';
+  $('#dSel').textContent = '';
+  $('#dSteps').textContent = 'Enjoy the video! Swipe down or tap outside to close.';
+  $('#dTitle').textContent = 'Loading video...';
+  $('#dMeta').innerHTML = '';
+  $('#hero').querySelector('img')?.remove();
+  $('#hero').querySelector('iframe')?.remove();
+  $('#hero').querySelector('video')?.remove();
+
+  // Inject the YouTube embed player directly (ad-free in Brave, stays in app)
+  const iframe = document.createElement('iframe');
+  iframe.src = `https://www.youtube-nocookie.com/embed/${vidId}?autoplay=1&rel=0&modestbranding=1`;
+  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+  iframe.allowFullscreen = true;
+  $('#hero').appendChild(iframe);
+}
+
 async function openDetail(id) {
   const sheet = $('#sheet');
   sheet.classList.add('open'); sheet.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
+  
+  // Show recipe-specific elements
+  $('.cta-wrap').style.display = 'block';
   $('#hero').querySelector('iframe')?.remove();
   $('#hero').querySelector('video')?.remove();
+  if(!$('#hero').querySelector('img')) {
+    $('#hero').insertAdjacentHTML('afterbegin', '<img id="dImg" alt="">');
+  }
+  
   $('#dTitle').textContent = 'Loading…'; $('#dIng').innerHTML = ''; $('#dSteps').textContent = '';
   $('#dPlay').hidden = true; $('#addSel').disabled = true;
   const m = (resultsById[id] && resultsById[id].strInstructions) ? resultsById[id] : await lookupMeal(id);
@@ -160,6 +242,7 @@ async function openDetail(id) {
   loadPreview(m);
   $('.sheet-body').scrollTop = 0;
 }
+
 function renderIngredients() {
   const ings = ingredientsOf(current);
   $('#dIng').innerHTML = ings.map((g, i) => `<li class="ing ${selection.has(i) ? 'checked' : ''}" data-i="${i}">
@@ -174,6 +257,8 @@ function closeSheet() {
   $('#sheet').classList.remove('open');
   $('#sheet').setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
+  // Stop video playback when closing
+  $('#hero').querySelector('iframe')?.remove();
 }
 function addSelectionToList() {
   const ings = ingredientsOf(current);
@@ -278,7 +363,8 @@ $('#chips').addEventListener('click', e => {
 });
 $('#results').addEventListener('click', e => {
   const card = e.target.closest('.card'); if (!card) return;
-  if (card.dataset.vid) { window.open(`https://www.youtube.com/watch?v=${card.dataset.vid}`, '_blank', 'noopener'); return; }
+  // If it's a video card, open the video player inside the app
+  if (card.dataset.vid) { openVideoDetail(card.dataset.vid); return; }
   if (e.target.closest('[data-bmk]')) { toggleSave(resultsById[card.dataset.id]); return; }
   openDetail(card.dataset.id);
 });
@@ -297,15 +383,8 @@ $('#addSel').addEventListener('click', addSelectionToList);
 $('#dPlay').addEventListener('click', () => {
   const url = current?.strYoutube;
   if (!url) return toast('No video for this recipe');
-  if (VIDEO_MODE === 'embed') {
-    const id = url.match(/v=([\w-]+)/)?.[1] || url.match(/youtu\.be\/([\w-]+)/)?.[1];
-    if (!id) { window.open(url, '_blank', 'noopener'); return; }
-    $('#dPlay').hidden = true;
-    $('#hero').insertAdjacentHTML('beforeend',
-      `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0" allow="autoplay; fullscreen; encrypted-media" allowfullscreen></iframe>`);
-  } else {
-    window.open(url, '_blank', 'noopener');
-  }
+  const id = url.match(/v=([\w-]+)/)?.[1] || url.match(/youtu\.be\/([\w-]+)/)?.[1];
+  if (id) openVideoDetail(id);
 });
 $$('[data-close]').forEach(el => el.addEventListener('click', closeSheet));
 $$('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.view)));
