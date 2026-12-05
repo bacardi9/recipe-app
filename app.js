@@ -6,7 +6,7 @@ const API = 'https://www.themealdb.com/api/json/v1/1';
 const PEXELS_KEY = 'PASTE_YOUR_KEY_HERE'; 
 const PURGE_MS = 24 * 60 * 60 * 1000;
 
-// Rotating proxies to fetch YouTube data without API keys and bypass blocks
+// Rotating proxies to fetch YouTube data without API keys
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://pipedapi.adminforge.de',
@@ -51,6 +51,8 @@ async function pexelsPreview(query) {
   } catch { return null; }
 }
 function loadPreview(m) {
+  // Only load Pexels preview for standard recipes, not YouTube videos
+  if (current && current.vidId) return; 
   const q = (ingredientsOf(m)[0]?.name || m.strMeal).split(' ').slice(-1)[0];
   pexelsPreview(q).then(url => {
     if (!url || current !== m || !$('#sheet').classList.contains('open')) return;
@@ -71,17 +73,14 @@ function skeletons() {
   $('#searchEmpty').hidden = true;
 }
 
-// Unified Card HTML for both Recipes and Videos
+// Unified Card HTML
 function cardHTML(item) {
   const isVideo = !!item.vidId;
   const id = isVideo ? item.vidId : item.idMeal;
   const title = isVideo ? item.title : item.strMeal;
   const thumb = isVideo ? item.thumbnail : `${item.strMealThumb}/preview`;
   const sub = isVideo ? item.uploader : `${item.strCategory} · ${item.strArea}`;
-  
-  // Check if saved
   const isSaved = saved.some(s => s.id === id);
-  
   const playBadge = isVideo ? `<span class="playbadge"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></span>` : '';
 
   return `<article class="card ${isVideo ? 'video' : ''}" data-id="${id}" data-type="${isVideo ? 'video' : 'recipe'}">
@@ -108,19 +107,14 @@ async function runSearch(q) {
   renderResults(await searchMeals(q), q);
 }
 
-// Fetches YouTube videos and formats them exactly like recipes
 async function runVideoSearch(q) {
   skeletons();
   let data = null;
-  
   for (const instance of PIPED_INSTANCES) {
     try {
       const r = await fetch(`${instance}/search?q=${encodeURIComponent(q)}&filter=videos`);
-      if (r.ok) {
-        data = await r.json();
-        break;
-      }
-    } catch (e) { /* try next instance */ }
+      if (r.ok) { data = await r.json(); break; }
+    } catch (e) { /* try next */ }
   }
 
   if (!data || !data.items) {
@@ -131,7 +125,6 @@ async function runVideoSearch(q) {
     return;
   }
 
-  // Map YouTube results to our unified recipe format
   const videos = data.items.filter(i => i.type === 'stream').slice(0, 12).map(v => ({
     vidId: v.url.split('v=')[1],
     title: decodeHTML(v.title),
@@ -139,7 +132,6 @@ async function runVideoSearch(q) {
     uploader: decodeHTML(v.uploaderName),
     strYoutube: `https://www.youtube.com/watch?v=${v.url.split('v=')[1]}`
   }));
-  
   renderResults(videos, q);
 }
 
@@ -151,7 +143,6 @@ function setMode(m) {
   $('#segVideos').classList.toggle('active', m === 'videos');
   $('#results').innerHTML = '';
   $('#searchEmpty').hidden = false;
-  
   if (m === 'videos') {
     $('#searchEmpty').querySelector('h3').textContent = 'Watch Inside the App';
     $('#searchEmpty').querySelector('p').textContent = 'Search any dish (like Doro Wot) to see videos, save them, and add ingredients to your list.';
@@ -170,30 +161,21 @@ function renderSaved() {
 function toggleSave(item) {
   const id = item.vidId || item.idMeal;
   const i = saved.findIndex(s => s.id === id);
-  
-  if (i >= 0) { 
-    saved.splice(i, 1); 
-    toast('Removed from saved'); 
-  } else {
-    // Save in a unified format
+  if (i >= 0) { saved.splice(i, 1); toast('Removed from saved'); } 
+  else {
     saved.push({ 
-      id: id, 
-      vidId: item.vidId || null,
-      title: item.title || item.strMeal, 
-      thumb: item.thumbnail || item.strMealThumb, 
-      uploader: item.uploader || null,
-      category: item.strCategory || 'Video', 
-      area: item.strArea || '' 
+      id: id, vidId: item.vidId || null, title: item.title || item.strMeal, 
+      thumb: item.thumbnail || item.strMealThumb, uploader: item.uploader || null,
+      category: item.strCategory || 'Video', area: item.strArea || '' 
     });
     toast('Saved to your recipes');
   }
   DB.set('mise.saved', saved);
   renderSaved();
-  // Update bookmark icons in current view
   $$('.card .bmk').forEach(b => b.classList.toggle('on', saved.some(s => s.id === b.closest('.card').dataset.id)));
 }
 
-/* ── Recipe / Video sheet ── */
+/* ── Unified Sheet (Recipes & Videos) ── */
 function ingredientsOf(m) {
   const out = [];
   if (!m) return out;
@@ -204,19 +186,15 @@ function ingredientsOf(m) {
   return out;
 }
 
-// The magic unified opener: handles both standard recipes and YouTube videos
 async function openDetail(id, type) {
   const sheet = $('#sheet');
   sheet.classList.add('open'); sheet.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
   
-  // Reset UI
   $('.cta-wrap').style.display = 'block';
   $('#hero').querySelector('iframe')?.remove();
   $('#hero').querySelector('video')?.remove();
-  if(!$('#hero').querySelector('img')) {
-    $('#hero').insertAdjacentHTML('afterbegin', '<img id="dImg" alt="">');
-  }
+  if(!$('#hero').querySelector('img')) $('#hero').insertAdjacentHTML('afterbegin', '<img id="dImg" alt="">');
   $('#dImg').style.display = 'block';
   
   $('#dTitle').textContent = 'Loading…'; 
@@ -225,46 +203,47 @@ async function openDetail(id, type) {
   $('#dPlay').hidden = true; 
   $('#addSel').disabled = true;
 
-  let m = resultsById[id];
+  let m = resultsById[id] || saved.find(s => s.id === id);
   let isVideo = type === 'video' || (m && m.vidId);
   let mealData = null;
 
   if (isVideo) {
-    // It's a video! Inject the YouTube player directly into the hero
-    $('#dImg').style.display = 'none'; // Hide standard image
-    const iframe = document.createElement('iframe');
-    iframe.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&modestbranding=1`;
-    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-    iframe.allowFullscreen = true;
-    $('#hero').appendChild(iframe);
+    // 1. Set the YouTube Thumbnail as the big background image
+    $('#dImg').src = m.thumbnail;
+    $('#dTitle').textContent = m.title;
+    $('#dMeta').innerHTML = `<span class="meta">Video</span><span class="meta plain">${esc(m.uploader)}</span>`;
     
-    $('#dTitle').textContent = m ? m.title : 'Video Recipe';
-    $('#dMeta').innerHTML = `<span class="meta">Video</span><span class="meta plain">${m ? esc(m.uploader) : 'YouTube'}</span>`;
+    // 2. Show the Play Button over the image
+    $('#dPlay').hidden = false;
+    // Store the video ID on the play button so we know what to play when clicked
+    $('#dPlay').dataset.vid = id; 
     
-    // Try to find matching ingredients in the recipe database using the video title
+    // 3. Auto-match ingredients from the recipe database
     $('#dSteps').textContent = 'Searching for ingredients...';
-    const searchQuery = m ? m.title.split('|')[0].split('-')[0].trim() : id; // Clean up title for search
+    const searchQuery = m.title.split('|')[0].split('-')[0].trim();
     const meals = await searchMeals(searchQuery);
     
     if (meals.length > 0) {
-      mealData = meals[0]; // Grab the first matching recipe for ingredients
-      $('#dSteps').textContent = `Ingredients auto-matched from "${mealData.strMeal}".\n\nEnjoy the video!`;
+      mealData = meals[0];
+      $('#dSteps').textContent = `Ingredients auto-matched from "${mealData.strMeal}".\n\nTap play to watch the video!`;
     } else {
-      mealData = { strMeal: m ? m.title : 'Video', strInstructions: 'Enjoy the video! Swipe down or tap outside to close.' };
-      $('#dSteps').textContent = 'No exact ingredient match found in our database. Enjoy the video!';
+      mealData = { strMeal: m.title, strInstructions: 'Enjoy the video! Swipe down or tap outside to close.' };
+      $('#dSteps').textContent = 'No exact ingredient match found. Enjoy the video!';
     }
   } else {
-    // Standard Recipe
+    // Standard Recipe Logic
     if (!m || !m.strInstructions) m = await lookupMeal(id);
     if (!m) { closeSheet(); return; }
     mealData = m;
     $('#dImg').src = m.strMealThumb;
     $('#dTitle').textContent = m.strMeal;
     const tags = (m.strTags || '').split(',').filter(Boolean).slice(0, 2);
-    $('#dMeta').innerHTML = `<span class="meta">${esc(m.strCategory)}</span><span class="meta plain">${esc(m.strArea)}</span>` +
-      tags.map(t => `<span class="meta plain">${esc(t)}</span>`).join('');
+    $('#dMeta').innerHTML = `<span class="meta">${esc(m.strCategory)}</span><span class="meta plain">${esc(m.strArea)}</span>` + tags.map(t => `<span class="meta plain">${esc(t)}</span>`).join('');
     $('#dSteps').textContent = (m.strInstructions || '').replace(/\r\n/g, '\n').trim();
-    if (m.strYoutube) $('#dPlay').hidden = false;
+    if (m.strYoutube) {
+      $('#dPlay').hidden = false;
+      $('#dPlay').dataset.vid = m.strYoutube.match(/v=([\w-]+)/)?.[1] || m.strYoutube.match(/youtu\.be\/([\w-]+)/)?.[1];
+    }
   }
 
   current = { ...mealData, idMeal: id, vidId: isVideo ? id : null };
@@ -277,11 +256,8 @@ async function openDetail(id, type) {
 function renderIngredients() {
   const ings = ingredientsOf(current);
   if (ings.length === 0) {
-    $('#dIng').innerHTML = '<li class="ing" style="justify-content:center; color:var(--mu); padding: 20px 0;">No structured ingredients available for this video.</li>';
-    $('#dSel').textContent = '';
-    $('#addSel').disabled = true;
-    $('#addSel').textContent = 'No Ingredients Found';
-    return;
+    $('#dIng').innerHTML = '<li class="ing" style="justify-content:center; color:var(--mu); padding: 20px 0;">No structured ingredients available.</li>';
+    $('#dSel').textContent = ''; $('#addSel').disabled = true; $('#addSel').textContent = 'No Ingredients Found'; return;
   }
   $('#dIng').innerHTML = ings.map((g, i) => `<li class="ing ${selection.has(i) ? 'checked' : ''}" data-i="${i}">
       <span class="box"><svg viewBox="0 0 24 24" class="ic"><path d="M5 12l5 5 9-11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
@@ -296,7 +272,7 @@ function closeSheet() {
   $('#sheet').classList.remove('open');
   $('#sheet').setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
-  $('#hero').querySelector('iframe')?.remove(); // Stop video playback
+  $('#hero').querySelector('iframe')?.remove(); // Stop playback
 }
 
 function addSelectionToList() {
@@ -317,9 +293,7 @@ function addSelectionToList() {
 /* ── Shopping list + swipe ── */
 function renderList() {
   $('#list').innerHTML = list.map(it => `<li class="item ${it.checked ? 'checked' : ''}" data-id="${it.id}">
-      <div class="behind">Delete
-        <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </div>
+      <div class="behind">Delete<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <div class="row">
         <span class="box"><svg viewBox="0 0 24 24" class="ic"><path d="M5 12l5 5 9-11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <span class="txt"><span class="name">${esc(it.name)}</span><span class="src">from ${esc(it.src)}</span></span>
@@ -327,8 +301,7 @@ function renderList() {
       </div></li>`).join('');
   $('#listEmpty').hidden = list.length > 0;
   const n = list.filter(i => !i.checked).length;
-  $('#listBadge').hidden = n === 0;
-  $('#listBadge').textContent = n;
+  $('#listBadge').hidden = n === 0; $('#listBadge').textContent = n;
   $$('#list .row').forEach(attachSwipe);
 }
 function attachSwipe(row) {
@@ -338,28 +311,19 @@ function attachSwipe(row) {
   row.addEventListener('pointerup', () => {
     const li = row.closest('.item');
     row.style.transition = 'transform .22s cubic-bezier(.32,.72,0,1)';
-    if (dx < -row.offsetWidth * 0.35) {
-      row.style.transform = 'translateX(-105%)';
-      setTimeout(() => deleteItem(li.dataset.id), 180);
-    } else {
-      row.style.transform = '';
-      setTimeout(() => { row.style.transition = 'none'; }, 220);
-    }
+    if (dx < -row.offsetWidth * 0.35) { row.style.transform = 'translateX(-105%)'; setTimeout(() => deleteItem(li.dataset.id), 180); } 
+    else { row.style.transform = ''; setTimeout(() => { row.style.transition = 'none'; }, 220); }
   });
   row.addEventListener('click', () => {
     if (moved) { moved = false; return; }
     const it = list.find(i => i.id === row.closest('.item').dataset.id);
-    it.checked = !it.checked;
-    it.checkedAt = it.checked ? Date.now() : 0;
-    DB.set('mise.list', list);
-    renderList();
+    it.checked = !it.checked; it.checkedAt = it.checked ? Date.now() : 0;
+    DB.set('mise.list', list); renderList();
   });
 }
 function deleteItem(id) {
-  const idx = list.findIndex(i => i.id === id);
-  if (idx < 0) return;
-  const [gone] = list.splice(idx, 1);
-  DB.set('mise.list', list); renderList();
+  const idx = list.findIndex(i => i.id === id); if (idx < 0) return;
+  const [gone] = list.splice(idx, 1); DB.set('mise.list', list); renderList();
   toast(`Removed ${gone.name}`, 'Undo', () => { list.splice(idx, 0, gone); DB.set('mise.list', list); renderList(); });
 }
 function purgeOld() {
@@ -368,7 +332,7 @@ function purgeOld() {
   if (list.length !== before) { DB.set('mise.list', list); renderList(); }
 }
 
-/* ── Composer (the + button) ── */
+/* ── Composer ── */
 function openComposer() { $('#fab').hidden = true; $('#composer').hidden = false; $('#cName').focus(); }
 function closeComposer() { $('#composer').hidden = true; $('#fab').hidden = false; }
 
@@ -376,100 +340,75 @@ function closeComposer() { $('#composer').hidden = true; $('#fab').hidden = fals
 let toastTimer;
 function toast(msg, actionLabel, actionFn) {
   const t = $('#toast'), act = $('#toastAct');
-  $('#toastMsg').textContent = msg;
-  act.hidden = !actionLabel; act.textContent = actionLabel || '';
+  $('#toastMsg').textContent = msg; act.hidden = !actionLabel; act.textContent = actionLabel || '';
   act.onclick = () => { t.classList.remove('show'); actionFn?.(); };
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 4200);
+  t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 4200);
 }
 
 /* ── Tabs ── */
 function switchTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
-  if (name === 'saved') renderSaved();
-  if (name === 'list') renderList();
-  window.scrollTo({ top: 0 });
+  if (name === 'saved') renderSaved(); if (name === 'list') renderList(); window.scrollTo({ top: 0 });
 }
 
 /* ── Wiring ─ */
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); runSearch($('#q').value); });
 $('#segRecipes').addEventListener('click', () => setMode('recipes'));
 $('#segVideos').addEventListener('click', () => setMode('videos'));
-$('#chips').addEventListener('click', e => {
-  if (!e.target.classList.contains('chip')) return;
-  $('#q').value = e.target.textContent; runSearch(e.target.textContent);
-});
+$('#chips').addEventListener('click', e => { if (!e.target.classList.contains('chip')) return; $('#q').value = e.target.textContent; runSearch(e.target.textContent); });
 
-// Unified click handler for the grid
 $('#results').addEventListener('click', e => {
   const card = e.target.closest('.card'); if (!card) return;
-  const id = card.dataset.id;
-  const type = card.dataset.type;
-  
-  if (e.target.closest('[data-bmk]')) { 
-    toggleSave(resultsById[id]); 
-    return; 
-  }
-  openDetail(id, type);
+  if (e.target.closest('[data-bmk]')) { toggleSave(resultsById[card.dataset.id]); return; }
+  openDetail(card.dataset.id, card.dataset.type);
 });
-
-// Unified click handler for saved grid
 $('#savedGrid').addEventListener('click', e => {
   const card = e.target.closest('.card'); if (!card) return;
-  const id = card.dataset.id;
-  const type = card.dataset.type;
-  
-  if (e.target.closest('[data-bmk]')) { 
-    toggleSave(resultsById[id] || saved.find(s => s.id === id)); 
-    return; 
-  }
-  openDetail(id, type);
+  if (e.target.closest('[data-bmk]')) { toggleSave(resultsById[card.dataset.id] || saved.find(s => s.id === card.dataset.id)); return; }
+  openDetail(card.dataset.id, card.dataset.type);
 });
 
 $('#dIng').addEventListener('click', e => {
   const li = e.target.closest('.ing'); if (!li || !li.dataset.i) return;
-  const i = +li.dataset.i;
-  selection.has(i) ? selection.delete(i) : selection.add(i);
-  renderIngredients();
+  const i = +li.dataset.i; selection.has(i) ? selection.delete(i) : selection.add(i); renderIngredients();
 });
 $('#addSel').addEventListener('click', addSelectionToList);
 
-// Play button inside standard recipe sheet (if it has a YouTube link)
-$('#dPlay').addEventListener('click', () => {
-  const url = current?.strYoutube;
-  if (!url) return toast('No video for this recipe');
-  const id = url.match(/v=([\w-]+)/)?.[1] || url.match(/youtu\.be\/([\w-]+)/)?.[1];
-  if (id) openDetail(id, 'video');
+// THE MAGIC PLAY BUTTON: Plays inline, never redirects
+$('#dPlay').addEventListener('click', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const vidId = $('#dPlay').dataset.vid;
+  if (!vidId) return;
+  
+  // Hide the play button and the background image
+  $('#dPlay').hidden = true;
+  $('#dImg').style.display = 'none';
+  
+  // Inject the YouTube player directly into the hero section
+  const iframe = document.createElement('iframe');
+  iframe.src = `https://www.youtube-nocookie.com/embed/${vidId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+  iframe.allowFullscreen = true;
+  $('#hero').appendChild(iframe);
 });
 
 $$('[data-close]').forEach(el => el.addEventListener('click', closeSheet));
 $$('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.view)));
 $('#clearDone').addEventListener('click', () => {
-  const done = list.filter(i => i.checked);
-  if (!done.length) return toast('Nothing checked yet');
-  const prev = [...list];
-  list = list.filter(i => !i.checked);
-  DB.set('mise.list', list); renderList();
+  const done = list.filter(i => i.checked); if (!done.length) return toast('Nothing checked yet');
+  const prev = [...list]; list = list.filter(i => !i.checked); DB.set('mise.list', list); renderList();
   toast(`Cleared ${done.length} item${done.length > 1 ? 's' : ''}`, 'Undo', () => { list = prev; DB.set('mise.list', list); renderList(); });
 });
 $('#fab').addEventListener('click', openComposer);
 $('#cClose').addEventListener('click', closeComposer);
 $('#composer').addEventListener('submit', e => {
-  e.preventDefault();
-  const name = $('#cName').value.trim();
-  if (!name) return;
+  e.preventDefault(); const name = $('#cName').value.trim(); if (!name) return;
   list.push({ id: 'm' + Date.now(), name, qty: $('#cQty').value.trim(), src: 'Manual', checked: false, checkedAt: 0 });
-  DB.set('mise.list', list); renderList();
-  $('#cName').value = ''; $('#cQty').value = ''; $('#cName').focus();
-  toast(`Added ${name}`);
+  DB.set('mise.list', list); renderList(); $('#cName').value = ''; $('#cQty').value = ''; $('#cName').focus(); toast(`Added ${name}`);
 });
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  if ($('#sheet').classList.contains('open')) closeSheet();
-  else if (!$('#composer').hidden) closeComposer();
-});
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#sheet').classList.contains('open')) closeSheet(); else if (!$('#composer').hidden) closeComposer(); });
 
 /* ── PWA ── */
 let deferredInstall;
@@ -478,5 +417,4 @@ $('#installBtn').addEventListener('click', async () => { deferredInstall?.prompt
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 
 /* ── Init ── */
-renderChips(); renderSaved(); renderList(); purgeOld();
-setInterval(purgeOld, 60000);
+renderChips(); renderSaved(); renderList(); purgeOld(); setInterval(purgeOld, 60000);
