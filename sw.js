@@ -1,4 +1,4 @@
-const CACHE = 'mise-v5';
+const CACHE = 'mise-v6';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon-192.png'];
 
 self.addEventListener('install', e => {
