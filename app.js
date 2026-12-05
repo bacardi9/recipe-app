@@ -14,6 +14,7 @@ const DB = {
 let saved = DB.get('mise.saved', []);
 let list  = DB.get('mise.list',  []);
 let current = null, selection = new Set(), resultsById = {};
+let mode = 'recipes';
 
 /* ── API ── */
 async function searchMeals(q) {
@@ -59,7 +60,8 @@ function loadPreview(m) {
 const CHIPS = ['Chicken', 'Pasta', 'Vegetarian', 'Seafood', 'Beef', 'Dessert', 'Breakfast', 'Vegan'];
 function renderChips() { $('#chips').innerHTML = CHIPS.map(c => `<button class="chip">${c}</button>`).join(''); }
 function skeletons() {
-  $('#results').innerHTML = Array(6).fill(`<div class="card skel"><div class="ph"></div><div class="ln"></div></div>`).join('');
+  const phClass = mode === 'videos' ? 'card video skel' : 'card skel';
+  $('#results').innerHTML = Array(6).fill(`<div class="${phClass}"><div class="ph"></div><div class="ln"></div></div>`).join('');
   $('#searchEmpty').hidden = true;
 }
 function cardHTML(m) {
@@ -77,10 +79,33 @@ function renderResults(meals, q) {
   $('#searchEmpty').hidden = meals.length > 0;
   if (!meals.length) $('#searchEmpty').querySelector('p').textContent = `No dishes matched “${q}”. Try another word.`;
 }
+
 async function runSearch(q) {
   q = q.trim(); if (q.length < 2) return;
+  if (mode === 'videos') return runVideoSearch(q);
   skeletons();
   renderResults(await searchMeals(q), q);
+}
+
+// Zero-key YouTube search: opens a real YouTube search inside the app (Brave blocks ads!)
+function runVideoSearch(q) {
+  window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(q + ' recipe')}`, '_blank', 'noopener');
+}
+
+function setMode(m) {
+  mode = m;
+  $('#segRecipes').classList.toggle('active', m === 'recipes');
+  $('#segVideos').classList.toggle('active', m === 'videos');
+  $('#results').innerHTML = '';
+  $('#searchEmpty').hidden = false;
+  
+  if (m === 'videos') {
+    $('#searchEmpty').querySelector('h3').textContent = 'YouTube Video Search';
+    $('#searchEmpty').querySelector('p').textContent = 'Type a dish and hit search to see every video on YouTube (ad-free in Brave!).';
+  } else {
+    $('#searchEmpty').querySelector('h3').textContent = 'What are we cooking?';
+    $('#searchEmpty').querySelector('p').textContent = 'Search any dish or ingredient, or tap a category above.';
+  }
 }
 
 /* ── Saved ── */
@@ -245,12 +270,15 @@ function switchTab(name) {
 
 /* ── Wiring ─ */
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); runSearch($('#q').value); });
+$('#segRecipes').addEventListener('click', () => setMode('recipes'));
+$('#segVideos').addEventListener('click', () => setMode('videos'));
 $('#chips').addEventListener('click', e => {
   if (!e.target.classList.contains('chip')) return;
   $('#q').value = e.target.textContent; runSearch(e.target.textContent);
 });
 $('#results').addEventListener('click', e => {
   const card = e.target.closest('.card'); if (!card) return;
+  if (card.dataset.vid) { window.open(`https://www.youtube.com/watch?v=${card.dataset.vid}`, '_blank', 'noopener'); return; }
   if (e.target.closest('[data-bmk]')) { toggleSave(resultsById[card.dataset.id]); return; }
   openDetail(card.dataset.id);
 });
