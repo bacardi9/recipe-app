@@ -25,8 +25,14 @@
   <section id="view-search" class="view active">
     <form id="searchForm" class="searchbar" autocomplete="off">
       <svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4.5-4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      <input id="q" type="search" placeholder="Search dishes or ingredients" enterkeyhint="search">
+      <input id="q" type="search" placeholder="Search dishes, ingredients, or videos" enterkeyhint="search">
     </form>
+    
+    <div class="seg">
+      <button id="segRecipes" class="segbtn active">Recipes</button>
+      <button id="segVideos" class="segbtn">Videos</button>
+    </div>
+
     <div id="chips" class="chips"></div>
     <div id="results" class="grid"></div>
     <div id="searchEmpty" class="empty">
